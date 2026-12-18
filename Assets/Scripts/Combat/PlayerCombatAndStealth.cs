@@ -1,4 +1,5 @@
 using IsometricRPG.AI;
+using IsometricRPG.Dialogue;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -7,13 +8,18 @@ namespace IsometricRPG.Combat
 {
     public class PlayerCombatAndStealth : MonoBehaviour
     {
+        [Header("Health")]
+        [SerializeField] private float maxHealth = 100f;
+
         [Header("Melee Attack")]
         [SerializeField] private float meleeRange = 2.5f;
         [SerializeField] private float meleeDamage = 50f;
         [SerializeField] private float meleeCooldown = 0.55f;
+        [SerializeField] private float meleeMovementLockDuration = 0.48f;
 
         [Header("Stealth Takedown")]
         [SerializeField] private float takedownRange = 2.6f;
+        [SerializeField] private float takedownMovementLockDuration = 0.58f;
 
         [Header("Distraction Rock")]
         [SerializeField] private float maxThrowRange = 14f;
@@ -23,9 +29,16 @@ namespace IsometricRPG.Combat
 
         private Camera _mainCamera;
         private ClickToMoveController _moveController;
+        private CharacterAnimationDriver _animDriver;
+        private float _currentHealth;
         private float _meleeTimer;
         private float _throwTimer;
+        private float _movementLockTimer;
 
+        public float CurrentHealth => _currentHealth;
+        public float MaxHealth => maxHealth;
+        public bool IsAlive => _currentHealth > 0f;
+        public bool IsMovementLocked => _movementLockTimer > 0f;
         public EnemyStealthAI AvailableStealthTarget { get; private set; }
         public EnemyStealthAI AvailableMeleeTarget { get; private set; }
         public string LastActionMessage { get; private set; }
@@ -33,18 +46,45 @@ namespace IsometricRPG.Combat
 
         private void Awake()
         {
+            _currentHealth = maxHealth;
             _mainCamera = Camera.main;
             _moveController = GetComponent<ClickToMoveController>();
+            _animDriver = GetComponent<CharacterAnimationDriver>();
+        }
+
+        public void TakeDamage(float damage)
+        {
+            if (!IsAlive) return;
+            _currentHealth = Mathf.Max(0f, _currentHealth - damage);
+            if (_currentHealth <= 0f)
+            {
+                if (_moveController != null) _moveController.StopMovement();
+            _movementLockTimer = Mathf.Max(_movementLockTimer, takedownMovementLockDuration);
+                if (_animDriver != null) _animDriver.SetDead(true);
+                Debug.Log("[Combat] Alto defeated!");
+            }
+            else if (_animDriver != null)
+            {
+                _animDriver.TriggerHit();
+            }
         }
 
         private void Update()
         {
             if (_meleeTimer > 0f) _meleeTimer -= Time.deltaTime;
             if (_throwTimer > 0f) _throwTimer -= Time.deltaTime;
+            if (_movementLockTimer > 0f) _movementLockTimer -= Time.deltaTime;
             if (_messageTimer > 0f)
             {
                 _messageTimer -= Time.deltaTime;
                 if (_messageTimer <= 0f) LastActionMessage = null;
+            }
+
+            if (!IsAlive)
+            {
+                AvailableStealthTarget = null;
+                AvailableMeleeTarget = null;
+                return;
             }
 
             RefreshContextTargets();
@@ -59,6 +99,8 @@ namespace IsometricRPG.Combat
 
         private void HandleCombatAndStealthInput()
         {
+            if (!IsAlive || DialogueUIController.IsDialogueActive) return;
+
             Keyboard kb = Keyboard.current;
             Mouse mouse = Mouse.current;
 
@@ -95,6 +137,7 @@ namespace IsometricRPG.Combat
             }
 
             if (_moveController != null) _moveController.StopMovement();
+            _movementLockTimer = Mathf.Max(_movementLockTimer, takedownMovementLockDuration);
 
             Vector3 dirToEnemy = target.transform.position - transform.position;
             dirToEnemy.y = 0f;
@@ -103,6 +146,7 @@ namespace IsometricRPG.Combat
                 transform.rotation = Quaternion.LookRotation(dirToEnemy.normalized, Vector3.up);
             }
 
+            if (_animDriver != null) _animDriver.TriggerAttack();
             target.TakeDamage(target.MaxHealth, isStealthTakedown: true, transform.position);
             NoiseRingVisual.Spawn(target.transform.position, 1.3f, 0.35f, new Color(0.3f, 1f, 0.7f, 0.9f));
             SetStatusMessage($"Sessiz Öldürme: {target.name}!");
@@ -113,6 +157,8 @@ namespace IsometricRPG.Combat
             if (_meleeTimer > 0f) return;
 
             _meleeTimer = meleeCooldown;
+            if (_moveController != null) _moveController.StopMovement();
+            _movementLockTimer = Mathf.Max(_movementLockTimer, meleeMovementLockDuration);
 
             EnemyStealthAI target = FindClosestEnemyInRange(meleeRange);
             Vector3 swingOrigin = transform.position + transform.forward * 1.1f;
@@ -135,6 +181,7 @@ namespace IsometricRPG.Combat
                 SetStatusMessage("Yakın Dövüş Saldırısı (boşa)");
             }
 
+            if (_animDriver != null) _animDriver.TriggerAttack();
             NoiseRingVisual.Spawn(swingOrigin, 1.5f, 0.25f, new Color(1f, 0.35f, 0.2f, 0.95f));
         }
 

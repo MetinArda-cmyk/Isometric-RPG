@@ -1,5 +1,6 @@
 using IsometricRPG.AI;
 using IsometricRPG.Combat;
+using IsometricRPG.Dialogue;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -34,6 +35,13 @@ namespace IsometricRPG.UI
             {
                 stealthPromptBadge.gameObject.SetActive(false);
             }
+
+            OverheadStatusManager overhead = GetComponent<OverheadStatusManager>();
+            if (overhead == null)
+            {
+                overhead = gameObject.AddComponent<OverheadStatusManager>();
+            }
+            overhead.Initialize(hudCanvasRect);
         }
 
         private void LateUpdate()
@@ -53,8 +61,31 @@ namespace IsometricRPG.UI
                 }
             }
 
+            if (DialogueUIController.IsDialogueActive)
+            {
+                if (stealthPromptBadge.gameObject.activeSelf)
+                {
+                    stealthPromptBadge.gameObject.SetActive(false);
+                }
+                return;
+            }
+
+            Transform promptTarget = null;
+            string promptLabel = stealthKeyLabel;
+
             EnemyStealthAI target = playerCombat.AvailableStealthTarget;
-            if (target == null || !target.IsAlive)
+            if (target != null && target.IsAlive)
+            {
+                promptTarget = target.transform;
+                promptLabel = stealthKeyLabel;
+            }
+            else if (LarryNPC.Instance != null && LarryNPC.Instance.IsPlayerInRange)
+            {
+                promptTarget = LarryNPC.Instance.transform;
+                promptLabel = "[E]";
+            }
+
+            if (promptTarget == null)
             {
                 if (stealthPromptBadge.gameObject.activeSelf)
                 {
@@ -69,7 +100,7 @@ namespace IsometricRPG.UI
                 if (_mainCamera == null) return;
             }
 
-            Vector3 screenPos = _mainCamera.WorldToScreenPoint(target.transform.position + headOffset);
+            Vector3 screenPos = _mainCamera.WorldToScreenPoint(promptTarget.position + headOffset);
             if (screenPos.z <= 0f)
             {
                 stealthPromptBadge.gameObject.SetActive(false);
@@ -83,9 +114,9 @@ namespace IsometricRPG.UI
                     out Vector2 localPoint))
             {
                 stealthPromptBadge.anchoredPosition = localPoint;
-                if (stealthPromptText != null && stealthPromptText.text != stealthKeyLabel)
+                if (stealthPromptText != null && stealthPromptText.text != promptLabel)
                 {
-                    stealthPromptText.text = stealthKeyLabel;
+                    stealthPromptText.text = promptLabel;
                 }
                 if (!stealthPromptBadge.gameObject.activeSelf)
                 {

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using IsometricRPG.AI;
+using IsometricRPG.Combat;
+using IsometricRPG.Dialogue;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -10,10 +12,16 @@ namespace IsometricRPG
     public class ClickToMoveController : MonoBehaviour
     {
         [Header("Movement")]
-        [SerializeField] private float moveSpeed = 6f;
+        [SerializeField] private float moveSpeed = 3.2f;
+        [SerializeField] private float sprintSpeed = 6.2f;
         [SerializeField] private float rotationSpeed = 12f;
         [SerializeField] private float stoppingDistance = 0.12f;
         [SerializeField] private bool continuousMoveOnHold = false;
+
+        [Header("Sprint Noise")]
+        [SerializeField] private float sprintNoiseRadius = 8.0f;
+        [SerializeField] private float sprintNoiseInterval = 0.65f;
+        [SerializeField] private bool playSprintFootstepSound = true;
 
         [Header("Ground Detection")]
         [SerializeField] private LayerMask groundLayerMask = ~0;
@@ -23,13 +31,19 @@ namespace IsometricRPG
         [Header("A* Pathfinding")]
         [SerializeField] private AStarGrid aStarGrid;
         [SerializeField] private bool showPathLine = true;
+        [SerializeField] private float pathLineHeight = 0.35f;
         [SerializeField] private float pathRepathIntervalOnHold = 0.12f;
 
         private Camera _mainCamera;
+        private PlayerCombatAndStealth _combat;
         private readonly List<Vector3> _waypoints = new List<Vector3>();
         private int _waypointIndex;
         private bool _hasTarget;
         private float _holdRepathTimer;
+        private float _sprintNoiseTimer;
+
+        public bool IsSprinting { get; private set; }
+        public bool IsMoving => _hasTarget && _waypointIndex < _waypoints.Count;
 
         private LineRenderer _pathLine;
         private Material _pathLineMaterial;
@@ -37,6 +51,7 @@ namespace IsometricRPG
         private void Awake()
         {
             _mainCamera = Camera.main;
+            _combat = GetComponent<PlayerCombatAndStealth>();
             SetupPathLine();
         }
 
@@ -50,6 +65,22 @@ namespace IsometricRPG
 
         private void Update()
         {
+            if (_combat != null && (!_combat.IsAlive || _combat.IsMovementLocked))
+            {
+                IsSprinting = false;
+                if (_hasTarget)
+                {
+                    StopMovement();
+                }
+                return;
+            }
+
+            if (DialogueUIController.IsDialogueActive)
+            {
+                IsSprinting = false;
+                return;
+            }
+
             HandleClickInput();
             MoveAlongPath();
             UpdatePathLine();
@@ -57,6 +88,8 @@ namespace IsometricRPG
 
         public void MoveTo(Vector3 worldGroundPoint)
         {
+            if (_combat != null && (!_combat.IsAlive || _combat.IsMovementLocked)) return;
+
             if (aStarGrid == null)
             {
                 aStarGrid = FindAnyObjectByType<AStarGrid>();
@@ -146,6 +179,8 @@ namespace IsometricRPG
             if (!_hasTarget || _waypointIndex >= _waypoints.Count)
             {
                 _hasTarget = false;
+                IsSprinting = false;
+                _sprintNoiseTimer = 0f;
                 return;
             }
 
@@ -161,14 +196,62 @@ namespace IsometricRPG
                 if (_waypointIndex >= _waypoints.Count)
                 {
                     _hasTarget = false;
+                    IsSprinting = false;
+                    _sprintNoiseTimer = 0f;
                 }
                 return;
             }
 
+            Keyboard kb = Keyboard.current;
+            bool shiftHeld = kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
+            IsSprinting = shiftHeld;
+
+            float currentSpeed = IsSprinting ? sprintSpeed : moveSpeed;
+
             Quaternion targetRotation = Quaternion.LookRotation(horizontalDirection.normalized, Vector3.up);
             transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
 
-            transform.position = Vector3.MoveTowards(transform.position, targetWaypoint, moveSpeed * Time.deltaTime);
+            transform.position = Vector3.MoveTowards(transform.position, targetWaypoint, currentSpeed * Time.deltaTime);
+
+            if (IsSprinting)
+            {
+                _sprintNoiseTimer -= Time.deltaTime;
+                if (_sprintNoiseTimer <= 0f)
+                {
+                    EmitSprintNoise();
+                    _sprintNoiseTimer = sprintNoiseInterval;
+                }
+            }
+            else
+            {
+                _sprintNoiseTimer = 0f;
+            }
+        }
+
+        private void EmitSprintNoise()
+        {
+            Vector3 noisePos = transform.position;
+            NoiseRingVisual.Spawn(noisePos, sprintNoiseRadius, 0.45f, new Color(1f, 0.85f, 0.25f, 0.65f));
+
+            if (playSprintFootstepSound)
+            {
+                SoundCueUtility.PlaySprintFootstep(noisePos, 0.35f);
+            }
+
+            IReadOnlyList<EnemyStealthAI> enemies = EnemyStealthAI.All;
+            float sqrRadius = sprintNoiseRadius * sprintNoiseRadius;
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                EnemyStealthAI enemy = enemies[i];
+                if (enemy == null || !enemy.IsAlive) continue;
+
+                Vector3 diff = enemy.transform.position - noisePos;
+                diff.y = 0f;
+                if (diff.sqrMagnitude <= sqrRadius)
+                {
+                    enemy.OnHearNoise(noisePos);
+                }
+            }
         }
 
         private void SetupPathLine()
@@ -188,6 +271,7 @@ namespace IsometricRPG
             if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
             _pathLineMaterial = new Material(shader) { color = new Color(0.25f, 0.85f, 1f, 0.75f) };
             _pathLine.sharedMaterial = _pathLineMaterial;
+            _pathLine.sortingOrder = 5;
             _pathLine.positionCount = 0;
         }
 
@@ -203,12 +287,12 @@ namespace IsometricRPG
 
             int remaining = _waypoints.Count - _waypointIndex;
             _pathLine.positionCount = remaining + 1;
-            _pathLine.SetPosition(0, new Vector3(transform.position.x, 0.06f, transform.position.z));
+            _pathLine.SetPosition(0, new Vector3(transform.position.x, pathLineHeight, transform.position.z));
 
             for (int i = 0; i < remaining; i++)
             {
                 Vector3 wp = _waypoints[_waypointIndex + i];
-                _pathLine.SetPosition(i + 1, new Vector3(wp.x, 0.06f, wp.z));
+                _pathLine.SetPosition(i + 1, new Vector3(wp.x, pathLineHeight, wp.z));
             }
         }
 

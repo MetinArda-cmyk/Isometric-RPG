@@ -88,12 +88,18 @@ namespace IsometricRPG.AI
         {
             distance = float.MaxValue;
             if (target == null) return false;
+            return CanSeePoint(target.position, out distance);
+        }
+
+        public bool CanSeePoint(Vector3 worldPoint, out float distance)
+        {
+            distance = float.MaxValue;
 
             Transform originTransform = transform.parent != null ? transform.parent : transform;
             Vector3 originWorld = originTransform.position;
             originWorld.y = transform.position.y + raycastHeightOffset;
 
-            Vector3 targetPos = target.position;
+            Vector3 targetPos = worldPoint;
             targetPos.y = originWorld.y;
 
             Vector3 toTarget = targetPos - originWorld;

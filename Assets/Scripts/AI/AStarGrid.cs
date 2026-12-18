@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using IsometricRPG.Dialogue;
 using UnityEngine;
 
 namespace IsometricRPG.AI
@@ -40,6 +41,7 @@ namespace IsometricRPG.AI
             if (go.layer == 2 || go.layer == 8 || go.layer == 10) return false;
             if (go.CompareTag("Player") || go.GetComponentInParent<ClickToMoveController>() != null) return false;
             if (go.GetComponentInParent<EnemyStealthAI>() != null) return false;
+            if (go.GetComponentInParent<LarryNPC>() != null) return false;
             return true;
         }
 

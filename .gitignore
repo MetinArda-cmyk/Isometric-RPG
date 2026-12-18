@@ -112,3 +112,19 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Unity 6 scene/asset recovery & backup files
+/[Aa]ssets/_[Rr]ecovery/
+/[Aa]ssets/_[Rr]ecovery.meta
+/[Rr]ecovery/
+**/_[Rr]ecovery/
+**/_[Rr]ecovery.meta
+*.bak
+*.bak*
+*.backup
+.DS_Store
+Thumbs.db
+
+# Local cleanup helper script & IDE folders
+cleanup_project.ps1
+.idea/
